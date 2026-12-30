@@ -1,0 +1,217 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Bando FPV</title>
+<style>
+html,body{margin:0;width:100%;height:100%;overflow:hidden;touch-action:none;user-select:none;background:#000;color:#fff;font:14px monospace}
+canvas{position:fixed;inset:0;width:100%!important;height:100%!important}
+button{font:inherit;color:#fff;background:#000a;border:1px solid #5ef;border-radius:6px;padding:8px 10px}
+#top{position:fixed;top:6px;left:50%;transform:translateX(-50%);display:flex;gap:6px;white-space:nowrap}
+.full{position:fixed;inset:0;display:flex;flex-direction:column;gap:10px;align-items:center;justify-content:center;background:#050a12ee}
+#menu,#rot{display:none}
+@media(orientation:portrait){#rot{display:flex;z-index:9}}
+</style>
+<canvas id="c"></canvas><canvas id="h"></canvas>
+<div id="top"><button id="ctl">Touch sticks</button><button id="fm">Hover</button><button id="res">Respawn</button><button id="open">☰</button></div>
+<div id="menu" class="full">
+<button id="gfx">Graphics: Medium</button><button id="cal">Calibrate hands (3s)</button>
+<label>Camera tilt <input id="tilt" type="range" min="0" max="45" value="20"></label>
+<label>Sensitivity <input id="sens" type="range" min="0.5" max="2" step="0.1" value="1"></label>
+<label>Deadzone <input id="dead" type="range" min="0" max="0.3" step="0.01" value="0.1"></label>
+<button id="close">Resume</button></div>
+<div id="start" class="full"><b>BANDO FPV</b><button id="go" disabled>Loading…</button></div>
+<div id="rot" class="full">Rotate phone to landscape</div>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+<script type="module">
+import * as T from 'three';
+import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js';
+import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
+import {UnrealBloomPass} from 'three/addons/postprocessing/UnrealBloomPass.js';
+import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
+const $=id=>document.getElementById(id),V=(x=0,y=0,z=0)=>new T.Vector3(x,y,z),clamp=(v,a=-1,b=1)=>Math.max(a,Math.min(b,v));
+const R=new T.WebGLRenderer({canvas:$('c'),powerPreference:'high-performance'});
+R.toneMapping=T.ACESFilmicToneMapping;R.shadowMap.enabled=true;R.shadowMap.type=T.PCFSoftShadowMap;
+const scene=new T.Scene(),cam=new T.PerspectiveCamera(95,2,.1,1500);
+scene.background=new T.Color(0x8fa6bd);scene.fog=new T.FogExp2(0x8fa6bd,.004);
+scene.add(new T.Mesh(new T.SphereGeometry(900,24,12),new T.ShaderMaterial({side:T.BackSide,fog:false,
+vertexShader:'varying vec3 p;void main(){p=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+fragmentShader:'varying vec3 p;void main(){gl_FragColor=vec4(mix(vec3(.28,.38,.5),vec3(.02,.08,.25),clamp(p.y/500.,0.,1.)),1.);}'})));
+scene.add(new T.HemisphereLight(0xbcd8ff,0x403428,1.2));
+const sun=new T.DirectionalLight(0xffd9a8,2.5);sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);
+Object.assign(sun.shadow.camera,{left:-60,right:60,top:60,bottom:-60,far:300});scene.add(sun,sun.target);
+function tex(base,rep){
+  const c=document.createElement('canvas');c.width=c.height=256;const x=c.getContext('2d');
+  x.fillStyle=base;x.fillRect(0,0,256,256);
+  for(let i=0;i<5000;i++){x.fillStyle=`rgba(${Math.random()<.5?'0,0,0':'255,255,255'},.09)`;x.fillRect(Math.random()*256,Math.random()*256,1+Math.random()*4,1+Math.random()*4)}
+  const t=new T.CanvasTexture(c);t.wrapS=t.wrapT=T.RepeatWrapping;t.repeat.set(rep,rep);t.colorSpace=T.SRGBColorSpace;return t;
+}
+const mat=(c,r,m=0)=>{const map=tex(c,r);return new T.MeshStandardMaterial({map,bumpMap:map,bumpScale:1,roughness:.85,metalness:m})};
+const concrete=mat('#8a8780',3),rust=mat('#87492a',2,.5),glass=mat('#3d5566',6,.6),rock=mat('#6e5a48',5),grass=mat('#4d6138',150),road=mat('#333336',8);
+const solids=[],cube=new T.BoxGeometry(1,1,1);
+function box(x,y,z,w,h,d,m,solid=true){
+  const o=new T.Mesh(cube,m);o.position.set(x,y,z);o.scale.set(w,h,d);o.castShadow=o.receiveShadow=true;scene.add(o);
+  if(solid)solids.push(new T.Box3().setFromCenterAndSize(o.position,o.scale));
+}
+box(0,-1,0,1200,2,1200,grass,false);box(0,.02,-40,14,.1,200,road,false);
+for(let z=-30;z>=-110;z-=20){
+  for(const x of[-22,22]){box(x,8,z,2,16,2,rust);box(x,4,z-10,1,8,14,concrete)}
+  box(0,17,z,48,1,1.5,rust);
+}
+for(let i=0;i<22;i++){const h=30+(i*37)%60,x=(i%2?1:-1)*(55+(i*23)%60),z=80-i*14;box(x,h/2,z,14,h,14,glass)}
+box(32,22,-150,2,44,2,rust);box(14,44,-150,48,2,2,rust);box(-4,36,-150,.3,15,.3,rust);
+box(0,14,-190,90,2,8,concrete);for(const x of[-30,30])box(x,6.5,-190,4,13,8,concrete);
+const cone=new T.ConeGeometry(1,1,7);
+for(let i=0;i<40;i++){
+  const s=i%2?1:-1,h=45+(i*29)%50,o=new T.Mesh(cone,rock);
+  o.scale.set(35,h,35);o.position.set(s*(125+(i*17)%40),h/2,-80-i*11);scene.add(o);
+}
+const gates=[[0,5,-25],[0,6,-75],[8,9,-130],[0,6,-190],[-25,28,-250],[-55,45,-160],[-35,20,-50],[-20,7,25]].map(p=>V(...p));
+const rings=gates.map((p,i)=>{
+  const o=new T.Mesh(new T.TorusGeometry(5,.25,8,40),new T.MeshBasicMaterial());
+  o.position.copy(p);o.lookAt(gates[(i+1)%gates.length].clone().setY(p.y));scene.add(o);return o;
+});
+const comp=new EffectComposer(R);comp.addPass(new RenderPass(scene,cam));
+const bloom=new UnrealBloomPass(new T.Vector2(512,256),.7,.4,.85);comp.addPass(bloom);comp.addPass(new OutputPass());
+let q=1;
+function quality(){
+  const pr=[.7,1,1.5][q];R.setPixelRatio(pr);comp.setPixelRatio(pr);bloom.enabled=q>0;sun.castShadow=q>0;
+  R.setSize(innerWidth,innerHeight,false);comp.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();
+  $('h').width=innerWidth;$('h').height=innerHeight;
+  $('gfx').textContent='Graphics: '+['Low','Medium','High'][q];
+}
+addEventListener('resize',quality);quality();
+const pos=V(),vel=V(),quat=new T.Quaternion(),eu=new T.Euler(0,0,0,'YXZ');
+let yaw=0,next=0,lapStart=0,lap=0,best=0,volt=16.8,mode=0,ctl=0,paused=true;
+const CTL=['Touch sticks','One hand','Two hands'],FM=['Hover','Angle','Acro'];
+function paint(){rings.forEach((r,i)=>r.material.color.set(i===next?0x55ff88:0xff2299).multiplyScalar(2))}
+function respawn(reset){
+  if(reset){next=0;lapStart=0}
+  const p=next?gates[next-1]:V(0,3,10),d=gates[next].clone().sub(p);
+  pos.copy(p);vel.set(0,0,0);yaw=Math.atan2(-d.x,-d.z);quat.setFromEuler(eu.set(0,yaw,0));paint();
+}
+respawn(true);
+const sticks={},input={t:0,y:0,p:0,r:0},raw={t:0,y:0,p:0,r:0,brake:false};
+$('h').onpointerdown=e=>sticks[e.pointerId]={x0:e.clientX,y0:e.clientY,x:e.clientX,y:e.clientY,left:e.clientX<innerWidth/2};
+$('h').onpointermove=e=>{const s=sticks[e.pointerId];if(s){s.x=e.clientX;s.y=e.clientY}};
+$('h').onpointerup=$('h').onpointercancel=e=>delete sticks[e.pointerId];
+let video,tracker,hands=[],centers=[],calib=0,samples=[],lastV=-1;
+async function startCam(){
+  if(video)return;
+  video=document.createElement('video');video.playsInline=video.muted=true;
+  video.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:640,height:480}});await video.play();
+  const M=await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs');
+  const f=await M.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+  tracker=await M.HandLandmarker.createFromOptions(f,{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',delegate:'GPU'},runningMode:'VIDEO',numHands:2});
+}
+function measure(l){
+  const a=video.videoWidth/video.videoHeight,w=l[0],m=l[9],s=Math.hypot((m.x-w.x)*a,m.y-w.y);
+  return{x:1-m.x,y:m.y,pf:(w.z-m.z)*a/s,ang:Math.atan2((w.x-m.x)*a,w.y-m.y),
+    fist:[8,12,16,20].every(i=>Math.hypot((l[i].x-w.x)*a,l[i].y-w.y)<s*1.25)};
+}
+function readHands(){
+  if(!tracker||video.currentTime===lastV)return;lastV=video.currentTime;
+  hands=tracker.detectForVideo(video,performance.now()).landmarks.sort((a,b)=>b[0].x-a[0].x);
+  const m=hands.map(measure),need=ctl===2?2:1;
+  Object.assign(raw,{t:0,y:0,p:0,r:0,brake:m.length<need||m.some(h=>h.fist)});
+  if(m.length<need)return;
+  if(calib){samples.push(m);if(performance.now()>calib){centers=samples.at(-1);calib=0;$('cal').textContent='Calibrated ✓'}raw.brake=true;return}
+  const c=i=>centers[i]||{x:ctl===2?[.3,.7][i]:.5,y:.5,pf:0,ang:0};
+  if(ctl===1){const h=m[0],o=c(0);Object.assign(raw,{t:(o.y-h.y)*4,r:(h.x-o.x)*4,p:(h.pf-o.pf)*2.5,y:(h.ang-o.ang)*2})}
+  else Object.assign(raw,{t:(c(0).y-m[0].y)*4,y:(m[0].x-c(0).x)*5,p:(c(1).y-m[1].y)*4,r:(m[1].x-c(1).x)*5});
+}
+function control(dt){
+  if(ctl===0){
+    Object.assign(raw,{t:0,y:0,p:0,r:0,brake:false});
+    for(const s of Object.values(sticks)){const x=clamp((s.x-s.x0)/60),y=clamp((s.y0-s.y)/60);if(s.left){raw.y=x;raw.t=y}else{raw.r=x;raw.p=y}}
+  }else readHands();
+  const d=+$('dead').value,k=1-Math.exp(-dt*12);
+  for(const a of['t','y','p','r']){
+    let v=clamp(raw[a]*(ctl?+$('sens').value:1));
+    v=Math.sign(v)*Math.max(0,Math.abs(v)-d)/(1-d);
+    input[a]+=(v-input[a])*k;
+  }
+}
+function fly(dt){
+  const{t,y,p,r}=input,brake=raw.brake;
+  if(mode===2&&!brake){
+    quat.multiply(new T.Quaternion().setFromEuler(new T.Euler(-p*5*dt,-y*3.5*dt,-r*5*dt))).normalize();
+    yaw=eu.setFromQuaternion(quat).y;
+  }else{
+    yaw-=(brake?0:y)*2.2*dt;
+    quat.slerp(new T.Quaternion().setFromEuler(eu.set(brake?0:-p*.7,yaw,brake?0:-r*.7)),1-Math.exp(-dt*8));
+  }
+  const up=V(0,1,0).applyQuaternion(quat);
+  if(mode===0||brake){
+    const e=eu.setFromQuaternion(quat),a=V(Math.tan(e.z)*-18,0,Math.tan(e.x)*18).applyAxisAngle(V(0,1,0),e.y);
+    vel.addScaledVector(a,dt);
+    vel.y+=((brake?0:t*14)-vel.y)*Math.min(1,dt*4);
+    vel.multiplyScalar(Math.exp(-dt*(brake?4:.6)));
+  }else{
+    vel.addScaledVector(up,(t+1)*9.8*dt);vel.y-=9.8*dt;vel.multiplyScalar(Math.exp(-dt*.5));
+  }
+  const prev=pos.clone();pos.addScaledVector(vel,dt);
+  if(pos.y<.4){if(vel.length()>18)return respawn();pos.y=.4;vel.y=Math.max(0,vel.y)}
+  if(solids.some(b=>b.containsPoint(pos))||pos.length()>600)return respawn();
+  const g=gates[next],n=V(0,0,1).applyQuaternion(rings[next].quaternion),a=prev.sub(g).dot(n),b=pos.clone().sub(g).dot(n);
+  if(a*b<=0&&a!==b&&pos.distanceTo(g)<5){
+    if(next===0){const now=performance.now();if(lapStart){lap=(now-lapStart)/1000;best=best?Math.min(best,lap):lap}lapStart=now}
+    next=(next+1)%gates.length;paint();
+  }
+  volt+=(16.8-Math.abs(t+1)*1.2-volt)*dt*2;
+}
+let ac,motors;
+function audio(){
+  ac=new AudioContext();const out=ac.createGain(),f=ac.createBiquadFilter();out.gain.value=.05;f.frequency.value=2500;f.connect(out).connect(ac.destination);
+  motors=[1,1.012,.991,1.024].map(m=>{const o=ac.createOscillator();o.type='sawtooth';o.connect(f);o.start();return{o,m}});
+}
+const x=$('h').getContext('2d');
+function osd(){
+  const W=innerWidth,H=innerHeight,cx=W/2,cy=H/2;x.clearRect(0,0,W,H);
+  x.fillStyle=x.strokeStyle='#fff';x.font='14px monospace';x.lineWidth=2;
+  const e=eu.setFromQuaternion(quat);
+  x.save();x.translate(cx,cy);x.rotate(e.z);x.beginPath();x.moveTo(-90,e.x*150);x.lineTo(-25,e.x*150);x.moveTo(25,e.x*150);x.lineTo(90,e.x*150);x.stroke();x.restore();
+  x.strokeRect(cx-4,cy-4,8,8);
+  x.fillText(`${volt.toFixed(1)}V`,16,60);x.fillText(`${Math.round(vel.length()*3.6)} km/h`,16,80);x.fillText(`ALT ${pos.y.toFixed(0)}m`,16,100);x.fillText(FM[mode].toUpperCase(),16,120);
+  const time=lapStart?(performance.now()-lapStart)/1000:0;
+  x.fillText(`LAP ${time.toFixed(1)}`,W-130,60);x.fillText(`LAST ${lap?lap.toFixed(2):'--'}`,W-130,80);x.fillText(`BEST ${best?best.toFixed(2):'--'}`,W-130,100);x.fillText(`GATE ${next+1}/${gates.length}`,W-130,120);
+  if(ctl&&video){
+    const w=160,h=w*video.videoHeight/video.videoWidth,l=cx-w/2,t=H-h-8;
+    x.save();x.globalAlpha=.6;x.translate(l+w,t);x.scale(-1,1);x.drawImage(video,0,0,w,h);x.restore();
+    x.fillStyle='#5ef';for(const hand of hands)for(const p of hand)x.fillRect(l+(1-p.x)*w-2,t+p.y*h-2,4,4);
+    x.beginPath();x.arc(cx,t+h/2,18,0,7);x.stroke();
+    ['t','y','p','r'].forEach((a,i)=>{const bx=l+w+14+i*16;x.fillText(a.toUpperCase(),bx,H-8);x.fillRect(bx+2,H-60,6,-input[a]*34)});
+    if(!tracker)x.fillText('Loading hands…',l,t-6);else if(calib)x.fillText('Hold still…',l,t-6);
+  }
+  if(ctl===0)for(const s of Object.values(sticks)){x.beginPath();x.arc(s.x0,s.y0,60,0,7);x.stroke();x.beginPath();x.arc(s.x0+clamp((s.x-s.x0)/60)*60,s.y0+clamp((s.y-s.y0)/60)*60,18,0,7);x.fill()}
+}
+let last=performance.now();
+R.setAnimationLoop(now=>{
+  const dt=Math.min(.033,(now-last)/1000);last=now;
+  if(!paused&&innerWidth>innerHeight){
+    control(dt);fly(dt);
+    if(motors){const load=(input.t+1)/2+(Math.abs(input.r)+Math.abs(input.p)+Math.abs(input.y))*.15;motors.forEach(o=>o.o.frequency.setTargetAtTime((110+load*330)*o.m,ac.currentTime,.05))}
+  }
+  cam.position.copy(pos);cam.quaternion.copy(quat).multiply(new T.Quaternion().setFromAxisAngle(V(1,0,0),$('tilt').value*Math.PI/180));
+  cam.fov=90+Math.min(25,vel.length()*.7);cam.updateProjectionMatrix();
+  sun.position.copy(pos).add(V(40,80,30));sun.target.position.copy(pos);
+  comp.render();osd();
+});
+$('go').disabled=false;$('go').textContent='Start fullscreen & lock landscape';
+$('go').onclick=async()=>{
+  audio();$('start').style.display='none';paused=false;
+  try{await document.documentElement.requestFullscreen();await screen.orientation.lock('landscape')}catch{}
+};
+$('ctl').onclick=async()=>{
+  ctl=(ctl+1)%3;centers=[];$('ctl').textContent=CTL[ctl];
+  if(ctl)try{await startCam()}catch(e){alert('Camera failed: '+e.message);ctl=0;video=null;$('ctl').textContent=CTL[0]}
+};
+$('fm').onclick=()=>{mode=(mode+1)%3;$('fm').textContent=FM[mode]};
+$('res').onclick=()=>respawn();
+$('open').onclick=()=>{paused=true;$('menu').style.display='flex';ac?.suspend()};
+$('close').onclick=()=>{paused=false;$('menu').style.display='none';ac?.resume()};
+$('gfx').onclick=()=>{q=(q+1)%3;quality()};
+$('cal').onclick=()=>{
+  if(!tracker){$('cal').textContent='Pick a hand mode first';return}
+  samples=[];calib=performance.now()+3000;$('close').onclick();
+};
+</script>
